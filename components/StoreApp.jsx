@@ -859,9 +859,7 @@ function Footer({ setView }) {
         </div>
         <div>
           <span className="gv-label">SOCIAL</span>
-          <a href="https://instagram.com/YOUR_HANDLE" target="_blank" rel="noopener noreferrer">Instagram</a>
-          <a href="https://wa.me/91XXXXXXXXXX" target="_blank" rel="noopener noreferrer">WhatsApp</a>
-          <a href="https://pinterest.com/YOUR_HANDLE" target="_blank" rel="noopener noreferrer">Pinterest</a>
+          <a href="https://instagram.com/genvaultt" target="_blank" rel="noopener noreferrer">Instagram</a>
         </div>
       </div>
       <div className="gv-footer-bottom">
