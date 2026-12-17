@@ -1,117 +1,131 @@
 // app/api/orders/route.ts
-// GET  -> logged-in customer: their own orders. Admin: all orders (?all=true)
-// POST -> create an order from the current cart (checkout)
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
-
-type CheckoutItem = { product_id: string; size?: string; quantity?: number };
+import { genericRouteError, forbidden, tooManyRequests, unauthorized } from "@/lib/security/errors";
+import { enforceRateLimit } from "@/lib/security/rate-limit";
+import { readJsonWithLimit } from "@/lib/security/request";
+import { checkoutSchema } from "@/lib/validation/orders";
 
 export async function GET(req: NextRequest) {
-  const supabase = await createClient();
-  const { data: { user } } = await supabase.auth.getUser();
-  if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  try {
+    const rateLimit = await enforceRateLimit({
+      req,
+      prefix: "user-orders",
+      max: Number(process.env.RATE_LIMIT_USER_MAX ?? 60),
+      windowSeconds: Number(process.env.RATE_LIMIT_USER_WINDOW_SECONDS ?? 60),
+    });
+    if (!rateLimit.ok) return tooManyRequests("Too many order requests. Please try again later.", rateLimit.retryAfter);
 
-  const { searchParams } = new URL(req.url);
-  const wantsAll = searchParams.get("all") === "true";
+    const supabase = await createClient();
+    const { data: { user } } = await supabase.auth.getUser();
+    if (!user) return unauthorized();
 
-  let query = supabase
-    .from("orders")
-    .select("*, items:order_items(*)")
-    .order("created_at", { ascending: false });
+    const { searchParams } = new URL(req.url);
+    const wantsAll = searchParams.get("all") === "true";
+    let query = supabase.from("orders").select("*, items:order_items(*)").order("created_at", { ascending: false });
 
-  if (wantsAll) {
-    const { data: profile } = await supabase.from("profiles").select("role").eq("id", user.id).single();
-    if (profile?.role !== "admin") return NextResponse.json({ error: "Forbidden" }, { status: 403 });
-    // RLS already scopes non-admins to their own rows; admin sees all by policy.
-  } else {
-    query = query.eq("user_id", user.id);
+    if (wantsAll) {
+      const { data: profile } = await supabase.from("profiles").select("role").eq("id", user.id).single();
+      if (profile?.role !== "admin") return forbidden();
+    } else {
+      query = query.eq("user_id", user.id);
+    }
+
+    const { data, error } = await query;
+    if (error) return NextResponse.json({ error: "Unable to load orders." }, { status: 400 });
+    return NextResponse.json({ orders: data });
+  } catch (error) {
+    return genericRouteError("orders read failed", error, "Unable to load orders.");
   }
-
-  const { data, error } = await query;
-  if (error) return NextResponse.json({ error: error.message }, { status: 400 });
-  return NextResponse.json({ orders: data });
 }
 
 export async function POST(req: NextRequest) {
-  const supabase = await createClient();
-  const { data: { user } } = await supabase.auth.getUser();
-  if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  try {
+    const rateLimit = await enforceRateLimit({
+      req,
+      prefix: "checkout",
+      max: Number(process.env.RATE_LIMIT_CHECKOUT_MAX ?? 30),
+      windowSeconds: Number(process.env.RATE_LIMIT_CHECKOUT_WINDOW_SECONDS ?? 60),
+    });
+    if (!rateLimit.ok) return tooManyRequests("Too many checkout attempts. Please try again later.", rateLimit.retryAfter);
 
-  const body = await req.json() as {
-    items: CheckoutItem[];
-    contact_email: string;
-    shipping_address: Record<string, string>;
-    shipping_paise?: number;
-  };
+    const supabase = await createClient();
+    const { data: { user } } = await supabase.auth.getUser();
+    if (!user) return unauthorized();
 
-  if (!body.items?.length) return NextResponse.json({ error: "Cart is empty" }, { status: 422 });
+    const json = await readJsonWithLimit(req, checkoutSchema);
+    if (!json.ok) return NextResponse.json({ error: "Invalid request." }, { status: Number((json as any).status ?? 400) });
 
-  // Price everything server-side from the DB — never trust client-sent prices.
-  const productIds = body.items.map((i) => i.product_id);
-  const { data: products, error: prodErr } = await supabase
-    .from("products")
-    .select("id, name, price_paise, stock, status")
-    .in("id", productIds);
-
-  if (prodErr) return NextResponse.json({ error: prodErr.message }, { status: 400 });
-
-  const byId = new Map(products!.map((p) => [p.id, p]));
-  let subtotal = 0;
-  const lineItems = body.items.map((item) => {
-    const p = byId.get(item.product_id);
-    if (!p) throw new Error(`Product ${item.product_id} not found`);
-    if (p.status !== "live" || p.stock < (item.quantity ?? 1)) {
-      throw new Error(`"${p.name}" is no longer available in that quantity`);
-    }
-    const qty = item.quantity ?? 1;
-    subtotal += p.price_paise * qty;
-    return {
-      product_id: p.id,
-      product_name_snapshot: p.name,
-      price_paise_snapshot: p.price_paise,
-      size: item.size ?? null,
-      quantity: qty,
-    };
-  });
-
-  const shipping = body.shipping_paise ?? 0;
-  const total = subtotal + shipping;
-
-  const { data: order, error: orderErr } = await supabase
-    .from("orders")
-    .insert({
-      user_id: user.id,
-      contact_email: body.contact_email,
-      shipping_address: body.shipping_address,
-      subtotal_paise: subtotal,
-      shipping_paise: shipping,
-      total_paise: total,
-      status: "pending",
-    })
-    .select()
-    .single();
-
-  if (orderErr) return NextResponse.json({ error: orderErr.message }, { status: 400 });
-
-  const { error: itemsErr } = await supabase
-    .from("order_items")
-    .insert(lineItems.map((li) => ({ ...li, order_id: order.id })));
-
-  if (itemsErr) return NextResponse.json({ error: itemsErr.message }, { status: 400 });
-
-  // Decrement stock; mark one-of-ones / zero-stock as sold.
-  for (const li of lineItems) {
-    const p = byId.get(li.product_id)!;
-    const newStock = p.stock - li.quantity;
-    await supabase
+    const body = json.data;
+    const productIds = body.items.map((item) => item.product_id);
+    const { data: products, error: prodErr } = await supabase
       .from("products")
-      .update({ stock: newStock, is_sold: newStock <= 0, status: newStock <= 0 ? "sold" : "live" })
-      .eq("id", li.product_id);
+      .select("id, name, price_paise, stock, status")
+      .in("id", productIds);
+
+    if (prodErr) return NextResponse.json({ error: "Unable to create the order." }, { status: 400 });
+    if (!products || products.length !== productIds.length) {
+      return NextResponse.json({ error: "Unable to create the order." }, { status: 400 });
+    }
+
+    const byId = new Map(products.map((product) => [product.id, product]));
+    let subtotal = 0;
+    const lineItems = body.items.map((item) => {
+      const product = byId.get(item.product_id);
+      if (!product) {
+        throw new Error("One or more products are unavailable.");
+      }
+      if (product.status !== "live" || product.stock < item.quantity) {
+        throw new Error("One or more products are unavailable in that quantity.");
+      }
+      subtotal += product.price_paise * item.quantity;
+      return {
+        product_id: product.id,
+        product_name_snapshot: product.name,
+        price_paise_snapshot: product.price_paise,
+        size: item.size ?? null,
+        quantity: item.quantity,
+      };
+    });
+
+    const shipping = body.shipping_paise ?? 0;
+    const total = subtotal + shipping;
+    const { data: order, error: orderErr } = await supabase
+      .from("orders")
+      .insert({
+        user_id: user.id,
+        contact_email: body.contact_email,
+        shipping_address: body.shipping_address,
+        subtotal_paise: subtotal,
+        shipping_paise: shipping,
+        total_paise: total,
+        status: "pending",
+      })
+      .select()
+      .single();
+
+    if (orderErr) return NextResponse.json({ error: "Unable to create the order." }, { status: 400 });
+
+    const { error: itemsErr } = await supabase
+      .from("order_items")
+      .insert(lineItems.map((lineItem) => ({ ...lineItem, order_id: order.id })));
+
+    if (itemsErr) {
+      await supabase.from("orders").delete().eq("id", order.id);
+      return NextResponse.json({ error: "Unable to create the order." }, { status: 400 });
+    }
+
+    for (const lineItem of lineItems) {
+      const product = byId.get(lineItem.product_id)!;
+      const nextStock = product.stock - lineItem.quantity;
+      await supabase
+        .from("products")
+        .update({ stock: nextStock, is_sold: nextStock <= 0, status: nextStock <= 0 ? "sold" : "live" })
+        .eq("id", lineItem.product_id);
+    }
+
+    return NextResponse.json({ order }, { status: 201 });
+  } catch (error) {
+    return genericRouteError("checkout failed", error, "Unable to create the order.");
   }
-
-  // NOTE: wire your payment provider (Stripe, Razorpay, etc.) here —
-  // create a PaymentIntent/order with `total`, then flip order.status
-  // to "paid" from that provider's webhook, not from the client.
-
-  return NextResponse.json({ order }, { status: 201 });
 }

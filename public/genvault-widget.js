@@ -168,7 +168,6 @@ Behavior:
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
-            system: CONFIG.systemPrompt,
             messages: history
           })
         });

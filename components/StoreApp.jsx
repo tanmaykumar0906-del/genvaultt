@@ -541,7 +541,7 @@ function Home({ setView, openProduct, products, addToCart }) {
       <section
         className="gv-hero"
         style={{
-          backgroundImage: 'url("/images/hero-background.png")',
+          backgroundImage: 'url("/images/hero-background.webp")',
           backgroundSize: "cover",
           backgroundPosition: "center center",
           backgroundRepeat: "no-repeat",
@@ -706,7 +706,7 @@ function ProductDetail({ product, setView, addToCart, isFavorite, onToggleFavori
   const formatPrice = useContext(CurrencyContext);
   const [size, setSize] = useState(product.size);
   const [added, setAdded] = useState(false);
-  const sizes = ["XS", "S", "M", "L", "XL"];
+  const sizes = [product.size];
   return (
     <section className="gv-pdp">
       <button className="gv-back" data-cursor-hover onClick={() => setView("shop")}><ArrowLeft size={14} /> Back to Shop</button>
@@ -859,14 +859,13 @@ function Footer({ setView }) {
         </div>
         <div>
           <span className="gv-label">SOCIAL</span>
-          <button>Instagram</button>
-          <button>TikTok</button>
-          <button>Pinterest</button>
+          <a href="https://instagram.com/YOUR_HANDLE" target="_blank" rel="noopener noreferrer">Instagram</a>
+          <a href="https://wa.me/91XXXXXXXXXX" target="_blank" rel="noopener noreferrer">WhatsApp</a>
+          <a href="https://pinterest.com/YOUR_HANDLE" target="_blank" rel="noopener noreferrer">Pinterest</a>
         </div>
       </div>
       <div className="gv-footer-bottom">
         <span>© {new Date().getFullYear()} GenVault. All rights reserved.</span>
-        <span>Demo storefront — placeholder content.</span>
       </div>
     </footer>
   );
@@ -957,17 +956,12 @@ export default function App() {
 
   useEffect(() => { window.localStorage.setItem("gv-favorites", JSON.stringify(favoriteIds)); }, [favoriteIds]);
 
-  useEffect(() => {
-    const fallbackCurrency = Intl.DateTimeFormat().resolvedOptions().timeZone === "Asia/Kolkata" || navigator.language?.toLowerCase() === "en-in" ? "INR" : "USD";
-    fetch("/api/currency").then((response) => response.ok ? response.json() : null).then((data) => setCurrency(data?.currency || fallbackCurrency)).catch(() => setCurrency(fallbackCurrency));
-  }, []);
-
   const formatPrice = useMemo(() => (inrAmount) => new Intl.NumberFormat(currency === "INR" ? "en-IN" : "en-US", {
     style: "currency", currency, minimumFractionDigits: currency === "INR" ? 0 : 2, maximumFractionDigits: currency === "INR" ? 0 : 2,
   }).format(currency === "INR" ? inrAmount : inrAmount / INR_PER_USD), [currency]);
 
   useEffect(() => {
-    const t = setTimeout(() => setLoading(false), 1500);
+    const t = setTimeout(() => setLoading(false), 400);
     return () => clearTimeout(t);
   }, []);
 
@@ -1161,7 +1155,7 @@ const CSS = `
 .gv-pill-active { background:var(--ink); color:var(--bone); border-color:var(--ink); }
 
 /* PDP */
-.gv-pdp { max-width:1280px; margin:0 auto; padding:30px 32px 90px; }
+.gv-pdp { max-width:1280px; margin:0 auto; padding:100px 32px 90px; }
 .gv-back { display:inline-flex; align-items:center; gap:8px; background:none; border:none; font-size:12px; text-transform:uppercase; letter-spacing:0.04em; cursor:pointer; margin-bottom:30px; color:var(--ink); }
 .gv-pdp-grid { display:grid; grid-template-columns:1.1fr 1fr; gap:56px; }
 .gv-pdp-main { aspect-ratio:3/4; position:relative; }
@@ -1218,8 +1212,8 @@ const CSS = `
 .gv-newsletter-row button { background:var(--bone); color:var(--ink); border:none; padding:10px 16px; font-size:11px; text-transform:uppercase; cursor:pointer; }
 .gv-footer-cols { max-width:1280px; margin:0 auto; display:grid; grid-template-columns:repeat(4,1fr); gap:24px; padding:40px 0; }
 .gv-footer-cols > div { display:flex; flex-direction:column; gap:10px; }
-.gv-footer-cols button { background:none; border:none; color:var(--washed); font-size:12.5px; text-align:left; cursor:pointer; padding:0; }
-.gv-footer-cols button:hover { color:var(--bone); }
+.gv-footer-cols button, .gv-footer-cols a { background:none; border:none; color:var(--washed); font-size:12.5px; text-align:left; cursor:pointer; padding:0; text-decoration:none; }
+.gv-footer-cols button:hover, .gv-footer-cols a:hover { color:var(--bone); }
 .gv-footer-bottom { max-width:1280px; margin:0 auto; display:flex; justify-content:space-between; font-size:11px; color:var(--washed); padding-top:20px; border-top:1px solid rgba(237,234,226,0.1); }
 
 /* keyframes */
